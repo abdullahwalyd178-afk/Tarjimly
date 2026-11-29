@@ -19,6 +19,7 @@ Tested on: Windows 10/11.
 
 import ctypes
 import os
+import queue
 import re
 import shutil
 import sys
@@ -280,15 +281,44 @@ class RegionSelector:
 
 
 # ---------------------------------------------------------------------------
+# Cross-thread UI dispatch
+# ---------------------------------------------------------------------------
+# Tkinter must only be touched from the UI thread, and even root.after()
+# is not guaranteed safe when called from another thread. So background
+# threads and the `keyboard` hook thread never call Tkinter directly —
+# they enqueue a callable, and the UI thread drains the queue on a timer.
+_ui_queue = queue.Queue()  # callables queued for the UI thread
+
+
+def request_ui(func) -> None:
+    """Queue `func` to run on the UI thread. Safe to call from any thread."""
+    _ui_queue.put(func)
+
+
+def poll_ui_queue(root: tk.Tk) -> None:
+    """Run queued UI actions on the UI thread, then reschedule."""
+    while True:
+        try:
+            action = _ui_queue.get_nowait()
+        except queue.Empty:
+            break
+        try:
+            action()
+        except Exception as exc:  # noqa: BLE001 - show any failure to the user
+            show_error(root, str(exc))
+    root.after(100, lambda: poll_ui_queue(root))
+
+
+# ---------------------------------------------------------------------------
 # Translation jobs (run off the UI thread so the window never freezes)
 # ---------------------------------------------------------------------------
 def run_in_background(root: tk.Tk, job):
-    """Run `job()` in a thread; show its result/error back on the UI thread."""
+    """Run `job()` in a thread; show its error back on the UI thread."""
     def worker():
         try:
             job()
         except Exception as exc:  # noqa: BLE001 - show any failure to the user
-            root.after(0, lambda: show_error(root, str(exc)))
+            request_ui(lambda: show_error(root, str(exc)))
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -312,8 +342,8 @@ def translate_and_show(root: tk.Tk, text: str) -> None:
         raise RuntimeError("No text found — try a larger region, or "
                            "select text that is clearer / bigger.")
     source, target, translated = translate_text(text.strip())
-    root.after(0, lambda: show_result_popup(root, text.strip(), translated,
-                                            source, target))
+    request_ui(lambda: show_result_popup(root, text.strip(), translated,
+                                         source, target))
 
 
 # Guard against double-pressing Ctrl+Alt+T: opening a second overlay
@@ -421,10 +451,12 @@ def main() -> None:
         root.after(500, lambda: show_error(root, message))
 
     try:
+        # Hotkey callbacks run on the keyboard library's hook thread,
+        # so they only enqueue an action — the UI thread runs it.
         keyboard.add_hotkey("ctrl+alt+t",
-                            lambda: root.after(0, lambda: on_translate_region(root)))
+                            lambda: request_ui(lambda: on_translate_region(root)))
         keyboard.add_hotkey("ctrl+alt+s",
-                            lambda: root.after(0, lambda: on_translate_selection(root)))
+                            lambda: request_ui(lambda: on_translate_selection(root)))
     except Exception as exc:  # e.g. keyboard hook blocked
         messagebox.showerror(
             APP_NAME,
@@ -433,6 +465,9 @@ def main() -> None:
             f"Details: {exc}")
         root.destroy()
         return
+
+    # Drain queued UI actions (hotkeys, background results) on the UI thread.
+    root.after(100, lambda: poll_ui_queue(root))
 
     root.mainloop()
 
