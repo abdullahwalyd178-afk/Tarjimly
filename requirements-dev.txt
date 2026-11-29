@@ -1,0 +1,5 @@
+# Tarjimly development dependencies (tests only)
+# Install with:  pip install -r requirements-dev.txt
+# Run the tests with:  python -m pytest tests -v
+
+pytest==8.3.4

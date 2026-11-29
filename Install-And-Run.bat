@@ -124,6 +124,8 @@ if exist "%TESSDATA%\ara.traineddata" (
     goto :run_app
 )
 echo [..] Arabic OCR data missing — downloading ara.traineddata...
+echo      (This writes into Program Files; if the download fails,
+echo       run this file as Administrator and try again.)
 powershell -NoProfile -Command "try { Invoke-WebRequest -Uri 'https://github.com/tesseract-ocr/tessdata/raw/main/ara.traineddata' -OutFile '%TESSDATA%\ara.traineddata' -UseBasicParsing; exit 0 } catch { exit 1 }"
 if errorlevel 1 (
     echo [WARN] Could not download ara.traineddata automatically.

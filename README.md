@@ -71,12 +71,30 @@ Supported languages: **English ⇄ Arabic** (auto-detected — Arabic text trans
 | **Hotkeys do nothing** | Right-click `Install-And-Run.bat` (or your terminal) and choose **Run as administrator** — Windows can block global hotkeys otherwise. Also check that no other app already uses `Ctrl+Alt+T` / `Ctrl+Alt+S`. |
 | **"Could not read the clipboard"** | Select some text with the mouse first, then press `Ctrl+Alt+S` again. |
 
+## Known limitations
+
+- **Single monitor only** — the region selector overlay and the screen capture cover the primary monitor. On multi-monitor setups, select text on the primary screen.
+- **Arabic OCR data needs admin rights** — `Install-And-Run.bat` downloads `ara.traineddata` into `C:\Program Files\Tesseract-OCR\tessdata`, which needs administrator rights. If the download fails, right-click the `.bat` file and choose **Run as administrator**, or copy the file manually (see the Troubleshooting table above). The app keeps working without it, but Arabic text will not be recognised.
+- **Long texts are split for translation** — the free translation service rejects requests of about 5000 characters or more, so long texts are split at sentence boundaries and translated in parts (each part under 4500 characters).
+
+## Running the tests
+
+```bat
+pip install -r requirements-dev.txt
+python -m pytest tests -v
+```
+
 ## Project structure
 
 ```
 Tarjimly/
 ├── main.py              # the app: hotkeys, region selector, OCR, translation, popup
+├── tests/
+│   └── test_tarjimly.py # unit tests (language detection, text chunking,
+│                        # Ctrl+Alt+S without Tesseract, UI-thread clipboard
+│                        # read, overlay double-press guard, Tesseract lookup)
 ├── requirements.txt     # Python dependencies
+├── requirements-dev.txt # test dependencies (pytest)
 ├── Install-And-Run.bat  # one-click setup + launch (Windows)
 ├── README.md            # this file
 ├── LICENSE              # MIT

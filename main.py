@@ -102,15 +102,60 @@ def detect_language(text: str) -> str:
     return "ar" if arabic > latin else "en"
 
 
+# deep-translator / Google Translate rejects very long requests (about
+# 5000 characters). Stay safely under that by splitting long texts.
+MAX_TRANSLATE_CHARS = 4500
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?؟\n])\s+")
+
+
+def split_text_for_translation(text: str,
+                               limit: int = MAX_TRANSLATE_CHARS) -> list[str]:
+    """Split `text` into chunks of at most `limit` characters.
+
+    Splitting prefers sentence boundaries, so a sentence is never cut
+    in the middle unless it is longer than `limit` on its own.
+    """
+    if len(text) <= limit:
+        return [text]
+    chunks: list[str] = []
+    current = ""
+    for sentence in _SENTENCE_END_RE.split(text):
+        if not sentence:
+            continue
+        if len(current) + len(sentence) + 1 <= limit:
+            current = f"{current} {sentence}".strip() if current else sentence
+        else:
+            if current:
+                chunks.append(current)
+            if len(sentence) > limit:
+                for i in range(0, len(sentence), limit):
+                    chunks.append(sentence[i:i + limit])
+                current = ""
+            else:
+                current = sentence
+    if current:
+        chunks.append(current)
+    return chunks
+
+
 def translate_text(text: str) -> tuple[str, str, str]:
     """Translate text to the other language.
+
+    Long texts are split into chunks first (the translation service
+    rejects requests of about 5000 characters or more) and the
+    translated chunks are joined back together.
 
     Returns (source_lang, target_lang, translated_text).
     Raises an exception if the translation service fails.
     """
     source = detect_language(text)
     target = "en" if source == "ar" else "ar"
-    translated = GoogleTranslator(source=source, target=target).translate(text)
+    parts = []
+    for chunk in split_text_for_translation(text):
+        translated = GoogleTranslator(source=source, target=target).translate(chunk)
+        if translated:
+            parts.append(translated)
+    translated = " ".join(parts)
     if not translated:
         raise RuntimeError("Translation returned an empty result.")
     return source, target, translated
@@ -271,48 +316,63 @@ def translate_and_show(root: tk.Tk, text: str) -> None:
                                             source, target))
 
 
+# Guard against double-pressing Ctrl+Alt+T: opening a second overlay
+# while one is already open would leave two fullscreen windows.
+_region_selector_open = False
+
+
 def on_translate_region(root: tk.Tk) -> None:
     """Ctrl+Alt+T handler: select a region, OCR it, translate it."""
+    global _region_selector_open
+    if _region_selector_open:
+        return
     ok, message = check_tesseract()
     if not ok:
         show_error(root, message)
         return
+    _region_selector_open = True
     root.withdraw()  # hide the main window while selecting
 
     def selected(bbox):
+        global _region_selector_open
+        _region_selector_open = False
         root.deiconify()
         run_in_background(
             root, lambda: translate_and_show(root, ocr_region(bbox)))
 
     def cancelled():
+        global _region_selector_open
+        _region_selector_open = False
         root.deiconify()
 
     RegionSelector(root, selected, cancelled)
 
 
 def on_translate_selection(root: tk.Tk) -> None:
-    """Ctrl+Alt+S handler: copy the mouse-selected text and translate it."""
-    import time
+    """Ctrl+Alt+S handler: copy the mouse-selected text and translate it.
 
-    ok, message = check_tesseract()
-    if not ok:
-        show_error(root, message)
-        return
+    Note: this path needs no OCR, so it does NOT check for Tesseract —
+    it must work even when Tesseract is not installed.
+    The clipboard must be read on the UI thread (Tkinter is not
+    thread-safe); only the translation itself runs in the background.
+    """
 
-    def job():
-        # Simulate Ctrl+C so the selected text lands on the clipboard.
-        keyboard.press_and_release("ctrl+c")
-        time.sleep(0.5)
+    def read_clipboard():
+        # Runs on the UI thread via root.after — safe for Tkinter.
         try:
             text = root.clipboard_get()
         except tk.TclError:
-            raise RuntimeError(
-                "Could not read the clipboard.\n"
-                "Select some text with the mouse first, then press "
-                "Ctrl+Alt+S again.")
-        translate_and_show(root, text)
+            show_error(root,
+                       "Could not read the clipboard.\n"
+                       "Select some text with the mouse first, then press "
+                       "Ctrl+Alt+S again.")
+            return
+        run_in_background(root, lambda: translate_and_show(root, text))
 
-    run_in_background(root, job)
+    # Simulate Ctrl+C so the selected text lands on the clipboard,
+    # then read it on the UI thread after a short delay.
+    keyboard.press_and_release("ctrl+c")
+    root.after(500, read_clipboard)
 
 
 # ---------------------------------------------------------------------------
