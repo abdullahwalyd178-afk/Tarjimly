@@ -1,0 +1,7 @@
+# Tarjimly dependencies — Python 3.10+
+# Install with:  pip install -r requirements.txt
+
+pytesseract==0.3.13    # Python wrapper for local Tesseract OCR
+Pillow==10.4.0         # image capture / processing (ImageGrab)
+keyboard==0.13.5       # global hotkeys (Ctrl+Alt+T / Ctrl+Alt+S)
+deep-translator==1.11.4  # free Google Translate wrapper (no API key)
