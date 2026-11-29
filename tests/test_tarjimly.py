@@ -163,9 +163,14 @@ class FakeRoot:
         self._in_after = False
         self.clipboard_read_in_after = False
         self.withdrawn = False
+        # When False, after() only records the callback (no execution) —
+        # needed for poll tests, where executing would loop forever.
+        self.execute_after = True
 
     def after(self, ms, func):
         self.after_calls.append((ms, func))
+        if not self.execute_after:
+            return
         self._in_after = True
         try:
             func()
@@ -208,8 +213,12 @@ def _reset_state():
     keyboard_stub.press_calls.clear()
     messagebox_stub.calls.clear()
     main._region_selector_open = False
+    while not main._ui_queue.empty():
+        main._ui_queue.get_nowait()
     yield
     main._region_selector_open = False
+    while not main._ui_queue.empty():
+        main._ui_queue.get_nowait()
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +304,11 @@ def test_translate_selection_does_not_require_tesseract(monkeypatch):
     root = FakeRoot(clipboard_text="Hello world")
     main.on_translate_selection(root)
 
+    # The result popup is queued for the UI thread — drain the queue
+    # the way poll_ui_queue() does before asserting on it.
+    while not main._ui_queue.empty():
+        main._ui_queue.get_nowait()()
+
     assert keyboard_stub.press_calls == ["ctrl+c"]
     assert shown == [("Hello world", "[ar]Hello world", "en", "ar")]
 
@@ -311,6 +325,37 @@ def test_translate_selection_reads_clipboard_on_ui_thread(monkeypatch):
 
     assert root.clipboard_read_in_after is True
     assert any(ms == 500 for ms, _ in root.after_calls)
+
+
+# ---------------------------------------------------------------------------
+# UI queue: cross-thread dispatch (hotkeys + background threads)
+# ---------------------------------------------------------------------------
+def test_request_ui_only_enqueues():
+    """Enqueueing from any thread must not run the action and must not
+    touch Tkinter at all — the UI thread runs it later."""
+    ran = []
+    main.request_ui(lambda: ran.append(True))
+    assert ran == []
+    assert main._ui_queue.qsize() == 1
+    main._ui_queue.get_nowait()()
+    assert ran == [True]
+
+
+def test_poll_ui_queue_runs_actions_and_reschedules():
+    ran = []
+    main.request_ui(lambda: ran.append("region"))
+    root = FakeRoot()
+    root.execute_after = False  # record the reschedule, do not loop
+    main.poll_ui_queue(root)
+    assert ran == ["region"]
+    assert any(ms == 100 for ms, _ in root.after_calls)
+
+
+def test_poll_ui_queue_empty_queue_only_reschedules():
+    root = FakeRoot()
+    root.execute_after = False
+    main.poll_ui_queue(root)
+    assert root.after_calls and root.after_calls[0][0] == 100
 
 
 # ---------------------------------------------------------------------------
